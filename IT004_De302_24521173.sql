@@ -1,0 +1,148 @@
+﻿CREATE DATABASE QLKB
+USE QLKB
+SET DATEFORMAT DMY
+CREATE TABLE BENHNHAN (
+    MaBN CHAR(5) PRIMARY KEY,
+    HoTenBN NVARCHAR(50),
+    NgaySinh SMALLDATETIME,
+    CCCD NVARCHAR(12),
+    SoBHYT NVARCHAR(15),
+    BHYTChiTra FLOAT,
+    DiaChi NVARCHAR(100)
+);
+
+-- =========================
+-- 2. BẢNG BACSI
+-- =========================
+CREATE TABLE BACSI (
+    MaBS CHAR(5) PRIMARY KEY,
+    HoTenBS NVARCHAR(50),
+    NgayBDLV SMALLDATETIME,
+    ChuyenKhoa NVARCHAR(50)
+);
+
+-- =========================
+-- 3. BẢNG KHAMBENH
+-- =========================
+CREATE TABLE KHAMBENH (
+    MaKB CHAR(5) PRIMARY KEY,
+    MaBN CHAR(5),
+    MaBS CHAR(5),
+    NgayKham SMALLDATETIME,
+    TrieuChung NVARCHAR(255),
+    KetLuan NVARCHAR(255),
+    TaiKham INT,
+    FOREIGN KEY (MaBN) REFERENCES BENHNHAN(MaBN),
+    FOREIGN KEY (MaBS) REFERENCES BACSI(MaBS)
+);
+
+-- =========================
+-- 4. BẢNG THUOC
+-- =========================
+CREATE TABLE THUOC (
+    MaThuoc CHAR(5) PRIMARY KEY,
+    TenThuoc NVARCHAR(50),
+    LoaiThuoc NVARCHAR(50),
+    DVT NVARCHAR(20),         -- đơn vị tính
+    DonGia MONEY
+);
+
+-- =========================
+-- 5. BẢNG DONTHUOC
+-- =========================
+CREATE TABLE DONTHUOC (
+    MaDT CHAR(5) PRIMARY KEY,
+    MaKB CHAR(5),
+    TriGiaDT MONEY,
+    BHYTChiTra FLOAT,
+    NgayCapThuoc SMALLDATETIME,
+    TongTienTT MONEY,
+    TinhTrangDT NVARCHAR(30),
+    FOREIGN KEY (MaKB) REFERENCES KHAMBENH(MaKB)
+);
+
+-- =========================
+-- 6. BẢNG CHITIETDT
+-- =========================
+CREATE TABLE CHITIETDT (
+    MaDT CHAR(5),
+    MaThuoc CHAR(5),
+    SoLuong INT,
+    ThanhTien money,
+    PRIMARY KEY (MaDT, MaThuoc),
+    FOREIGN KEY (MaDT) REFERENCES DONTHUOC(MaDT),
+    FOREIGN KEY (MaThuoc) REFERENCES THUOC(MaThuoc)
+);
+--2.1
+ALTER TABLE KHAMBENH ADD CONSTRAINT CK_TAIKHAM CHECK (TaiKham BETWEEN 0 AND 365)
+GO
+--2.2
+ALTER TABLE THUOC ADD CONSTRAINT CK_DVT CHECK (DVT IN (N'viên',N'hộp',N'lọ',N'vỉ'));
+GO
+--2.3
+CREATE TRIGGER TRG_DELETE_CHITIETDT
+ON CHITIETDT
+AFTER DELETE
+AS
+BEGIN
+    UPDATE DONTHUOC
+    SET TriGiaDT = (
+        SELECT SUM(CT.ThanhTien)
+        FROM CHITIETDT CT
+        WHERE CT.MaDT = DONTHUOC.MaDT 
+    )
+    FROM DONTHUOC
+    JOIN deleted D ON DONTHUOC.MaDT = D.MaDT;
+END
+GO
+--3.1
+SELECT BN.MaBN, BN.HoTenBN, DT.MaDT, DT.TongTienTT
+FROM BENHNHAN BN
+JOIN KHAMBENH KB ON KB.MaBN = BN.MaBN
+JOIN DONTHUOC DT ON DT.MaKB = KB.MaKB
+WHERE BN.DiaChi = N'Tp.HCM' AND YEAR(DT.NgayCapThuoc) = 2024;
+--3.2
+SELECT BN.MaBN, BN.HoTenBN
+FROM BENHNHAN BN
+JOIN KHAMBENH KB ON KB.MaBN = BN.MaBN
+JOIN BACSI BS ON KB.MaBS =BS.MaBS
+WHERE BN.BHYTChiTra >= 0.1 AND YEAR(KB.NgayKham) = 2024
+AND BS.ChuyenKhoa = N'Nội khoa'
+intersect
+SELECT BN.MaBN, BN.HoTenBN
+FROM BENHNHAN BN
+JOIN KHAMBENH KB ON KB.MaBN = BN.MaBN
+JOIN BACSI BS ON KB.MaBS =BS.MaBS
+WHERE BN.BHYTChiTra >= 0.1 AND YEAR(KB.NgayKham) = 2024
+AND BS.ChuyenKhoa = N'Tai mũi họng';
+--3.3
+SELECT T.MaThuoc, T.TenThuoc
+FROM THUOC T
+WHERE T.LoaiThuoc = N'Thuốc giảm đau' 
+AND NOT EXISTS (
+        SELECT 1
+        FROM DONTHUOC DT
+        WHERE DT.NgayCapThuoc = '01/12/2024' AND DT.TinhTrangDT = N'Đã thanh toán'
+        AND NOT EXISTS (
+                SELECT 1
+                FROM CHITIETDT CT
+                WHERE CT.MaDT = DT.MaDT AND CT.MaThuoc =T.MaThuoc)
+        )
+--3.4
+SELECT BS.MaBS, BS.HoTenBS, COUNT(BN.MaBN) AS SOLUONG
+FROM BACSI BS
+JOIN KHAMBENH KB ON KB.MaBS = BS.MaBS
+JOIN BENHNHAN BN ON KB.MaBN =BN.MaBN
+WHERE (BN.SoBHYT IS NOT NULL OR BN.BHYTChiTra > 0) 
+AND YEAR(KB.NgayKham) = 2024
+GROUP BY BS.MaBS, BS.HoTenBS
+--3.5
+SELECT TOP 1 WITH TIES BN.MaBN, BN.HoTenBN
+FROM BENHNHAN BN
+JOIN KHAMBENH KB ON KB.MaBN = BN.MaBN
+JOIN DONTHUOC DT ON DT.MaKB = KB.MaKB
+WHERE YEAR(DT.NgayCapThuoc) = 2024 
+  AND DT.TinhTrangDT = N'Đã thanh toán'
+GROUP BY BN.MaBN, BN.HoTenBN
+HAVING SUM(DT.TongTienTT) > 250000 
+ORDER BY COUNT(KB.MaKB) DESC;
